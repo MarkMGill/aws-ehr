@@ -127,7 +127,8 @@ Logout is a same-origin POST that deletes the server session and redirects to
 Cognito's logout endpoint. It does not sign the user out of other devices or
 revoke every access token previously issued to that user.
 
-Browser requests go to an allowlisted, read-only `/api/ehr/*` Next.js proxy; Express
+Browser requests go to an allowlisted `/api/ehr/*` Next.js proxy. Document upload,
+confirmation, and download requests use bounded JSON POSTs with same-origin checks. Express
 independently validates each access token's signature, issuer, expiry, client ID,
 and access-token use. It resolves the stable sub to a database profile. Missing
 credentials return 401, missing permission returns 403, and account database
@@ -154,3 +155,11 @@ References:
 - https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-client-apps.html
 - https://github.com/panva/openid-client
 - https://github.com/awslabs/aws-jwt-verify
+
+## How document access uses sign-in
+
+Document requests reuse the existing server-held Cognito token and local EHR
+profile lookup. The document service checks chart access before issuing an upload
+form or download URL. Express uses its own AWS profile or IAM role to sign that
+short-lived capability; a Cognito login token is not an S3 credential. The browser
+receives the signed form or URL and never receives the server's AWS secret key.

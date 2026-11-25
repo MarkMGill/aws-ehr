@@ -74,9 +74,15 @@ export async function accessToken(): Promise<string | null> {
   } finally { db.release(); }
 }
 
-export async function ehrFetch(path: string, token: string) {
+// Shared server-to-server request helper. Its body is JSON metadata for the new
+// document operations; it never forwards the browser's session cookie to Express.
+// Instead, Express receives the user's Cognito token in the Authorization header.
+export async function ehrFetch(path: string, token: string, options: { method?: 'GET' | 'POST'; body?: string } = {}) {
   const base = process.env.API_URL ?? 'http://localhost:4000/api';
-  return fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+  return fetch(`${base}${path}`, {
+    ...options, headers: { Authorization: `Bearer ${token}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+    cache: 'no-store', signal: AbortSignal.timeout(20_000),
+  });
 }
 
 export function sameOrigin(request: Request) {

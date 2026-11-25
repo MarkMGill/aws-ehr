@@ -1,9 +1,12 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { api } from '@/lib/api';
 import type { PatientRecord } from '@/lib/types';
 
+// Each row links to /documents?patientId=... to preselect that patient's chart.
+// This is a navigation convenience; document API permission checks still run.
 export default function PatientsPage() {
   const { data, isLoading, error } = useQuery<PatientRecord[]>({
     queryKey: ['patients'],
@@ -30,6 +33,7 @@ export default function PatientsPage() {
               <th>DOB</th>
               <th>MRN</th>
               <th>Status</th>
+              <th>Documents</th>
             </tr>
           </thead>
           <tbody>
@@ -39,6 +43,7 @@ export default function PatientsPage() {
                 <td>{patient.dob}</td>
                 <td>{patient.mrn}</td>
                 <td>{patient.status}</td>
+                <td><Link href={`/documents?patientId=${encodeURIComponent(patient.id)}`}>View documents</Link></td>
               </tr>
             ))}
           </tbody>

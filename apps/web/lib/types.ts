@@ -53,6 +53,10 @@ export interface BillingRecord {
   dueDate: string;
 }
 
+// Browser-facing document metadata. Bytes live in S3. Sample rows have no file,
+// pending rows await verification, and only ready rows can receive download URLs.
+// The server keeps the storage bucket/version internal to avoid coupling the UI
+// to bucket configuration; s3Key is an object identifier, not a public link.
 export interface DocumentRecord {
   id: string;
   patientId: string;
@@ -60,4 +64,8 @@ export interface DocumentRecord {
   category: string;
   s3Key: string;
   uploadedAt: string;
+  status: 'sample' | 'pending' | 'ready';
+  contentType: string | null;
+  sizeBytes: number | null;
+  uploadedBy: string | null;
 }

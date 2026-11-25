@@ -4,10 +4,13 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 
+// Shared navigation includes the document workspace. Showing a link does not
+// grant access: the server session, Express auth, and chart checks protect its data.
 const links = [
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/patients', label: 'Patients' },
   { href: '/clinical-notes', label: 'Clinical Notes' },
+  { href: '/documents', label: 'Documents' },
   { href: '/prescriptions', label: 'Prescriptions' },
   { href: '/billing', label: 'Billing' },
   { href: '/portal', label: 'Patient Portal' },

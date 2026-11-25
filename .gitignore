@@ -10,8 +10,14 @@ npm-debug.log*
 coverage
 .terraform
 .terraform.lock.hcl
+# Terraform state and saved plans can contain sensitive configuration; keep them local.
 *.tfstate
 *.tfstate.*
 *.log
 
 *.tsbuildinfo
+
+# Keep the standalone document module reproducible.
+# This exception commits provider versions/checksums, not credentials or resource state.
+!infra/documents/.terraform.lock.hcl
+*.tfplan

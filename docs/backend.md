@@ -93,11 +93,13 @@ npm run auth:link -- clinician@clinic.local YOUR_ACTUAL_COGNITO_SUB
 
 ## Existing database compatibility
 
-The two initial migrations support both an empty PostgreSQL database and the
+The initial adoption migrations support both an empty PostgreSQL database and the
 previous SQL-created schema:
 
 - `001-initial-schema` creates missing EHR tables and adopts existing ones.
 - `002-cognito-sessions` adds missing identity/chart columns and session storage.
+- `003-document-uploads` adds pending/ready status and verified S3 object metadata.
+  See [the document guide](documents.md) for the upload flow and AWS setup.
 
 Existing table names, column names, primary keys, password hashes, Cognito links,
 and session payloads remain intact. No `sync`, `alter`, or `force` schema operation
@@ -154,3 +156,16 @@ The HTTP smoke script needs both production builds first. It checks that protect
 routes remain inaccessible without valid authentication, including the Next.js
 session and proxy routes. A full browser login still requires the configured
 Cognito user pool.
+
+## Following an upload through the backend
+
+Read the comments in `document.routes.ts`, `document.controller.ts`,
+`document.service.ts`, and `document.storage.ts` in that order. Routes choose the
+HTTP operation, controllers translate request/response data, services enforce
+chart permissions and upload state transitions, and storage handles AWS calls.
+Keeping S3 details behind the storage interface lets integration tests substitute
+in-memory objects while still using real PostgreSQL and authorization checks.
+
+The Sequelize model maps application fields to columns; editing a model does not
+change an existing database. Migration 003 applies those schema changes and
+preserves old sample rows. Run migrations before starting code that needs them.

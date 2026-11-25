@@ -10,6 +10,7 @@ import { User, Patient, ClinicalNote, Prescription, BillingRecord, Document, Web
 import { createApp } from '../src/app.js';
 import { createRequireAuth } from '../src/middleware/require-auth.js';
 import { findUserByCognitoSub, linkCognitoUser } from '../src/features/users/user.service.js';
+import { FakeDocumentStorage } from './fixtures/document-storage.js';
 
 if (process.env.NODE_ENV !== 'test' || !new URL(process.env.DATABASE_URL!).pathname.startsWith('/ehr_test_')) {
   throw new Error('Refusing to run database integration tests outside an isolated test database.');
@@ -17,6 +18,9 @@ if (process.env.NODE_ENV !== 'test' || !new URL(process.env.DATABASE_URL!).pathn
 const legacy = process.env.TEST_SCENARIO === 'legacy';
 let server: Server;
 let base: string;
+// Keep PostgreSQL, migrations, HTTP routing, and chart authorization real while
+// substituting storage. This isolates application behavior from AWS availability.
+const storage = new FakeDocumentStorage();
 
 before(async () => {
   if (legacy) {
@@ -32,7 +36,7 @@ before(async () => {
       id: 'existing-session', kind: 'session', payload: 'preserved-encrypted-payload', expires_at: new Date(Date.now() + 60_000),
     }]);
   }
-  assert.equal((await migrate()).length, 2);
+  assert.equal((await migrate()).length, 3);
   await seedDemoData();
   await seedDemoData();
   await linkCognitoUser('clinician@clinic.local', 'clinician-sub');
@@ -44,7 +48,7 @@ before(async () => {
     if (!['clinician-sub', 'patient-sub', 'admin-sub', 'unlinked-sub'].includes(sub)) throw new Error('Invalid test credential');
     return { sub };
   });
-  server = createApp({ authenticate }).listen(0, '127.0.0.1');
+  server = createApp({ authenticate, documentStorage: storage }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('HTTP server unavailable');
@@ -62,7 +66,7 @@ async function request(path: string, sub = 'clinician-sub') {
 
 test(`${legacy ? 'legacy adoption' : 'fresh schema'}: migration tracking and repeated seeds preserve data`, async () => {
   assert.equal((await migrate()).length, 0);
-  assert.equal((await migrator.executed()).length, 2);
+  assert.equal((await migrator.executed()).length, 3);
   assert.equal(await User.count(), 3);
   assert.equal(await Patient.count(), 3);
   assert.equal(await ClinicalNote.count(), 2);
@@ -185,4 +189,93 @@ test('database failures return a safe error rather than synthetic records', asyn
     Patient.findAll = original;
     await new Promise<void>((resolve) => failing.close(() => resolve()));
   }
+});
+
+const uploadInput = { patientId: 'p-001', name: 'sample.pdf', category: 'lab', contentType: 'application/pdf', sizeBytes: 100 };
+async function postDocument(path: string, body: unknown = {}, sub = 'clinician-sub') {
+  return fetch(`${base}/api/documents${path}`, { method: 'POST', headers: { Authorization: `Bearer ${sub}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+test('document uploads remain pending until verified, then downloads pin a version', async () => {
+  let id = '';
+  try {
+    const begin = await postDocument('/uploads', uploadInput);
+    assert.equal(begin.status, 201);
+    assert.equal(begin.headers.get('cache-control'), 'no-store');
+    const intent = await begin.json();
+    id = intent.document.id;
+    assert.equal(intent.document.status, 'pending');
+    assert.equal(intent.expiresIn, 300);
+    assert.ok(!intent.document.s3Key.includes(uploadInput.name));
+    assert.ok(!intent.document.s3Key.includes(uploadInput.patientId));
+    assert.equal((await postDocument(`/${id}/download`)).status, 409);
+    assert.equal((await postDocument(`/${id}/complete`)).status, 409);
+    storage.upload(id);
+    const complete = await postDocument(`/${id}/complete`);
+    assert.equal(complete.status, 200);
+    assert.equal((await complete.json()).status, 'ready');
+    storage.upload(id, { versionId: 'overwritten-v2', header: Buffer.from('<html>') });
+    assert.equal((await postDocument(`/${id}/complete`)).status, 200);
+    const download = await postDocument(`/${id}/download`);
+    assert.equal(download.status, 200);
+    assert.equal((await download.json()).expiresIn, 60);
+    assert.equal(storage.downloads.at(-1)?.versionId, 'verified-v1');
+    const patient = await postDocument(`/${id}/download`, {}, 'patient-sub');
+    assert.equal(patient.status, 200);
+    assert.equal((await postDocument('/d-001/download')).status, 409);
+  } finally { if (id) await Document.destroy({ where: { id } }); }
+});
+
+test('document operations reject other charts, unsupported files and arbitrary bucket/key inputs', async () => {
+  const count = storage.intents.length;
+  assert.equal((await postDocument('/uploads', { ...uploadInput, patientId: 'p-002' }, 'patient-sub')).status, 404);
+  assert.equal((await request('/documents?patientId=p-002', 'patient-sub')).status, 404);
+  for (const change of [{ sizeBytes: 11 * 1024 * 1024 }, { name: 'sample.html' }, { s3Key: 'attacker' }, { storageBucket: 'attacker' }, { contentType: 'text/html' }]) {
+    assert.equal((await postDocument('/uploads', { ...uploadInput, ...change })).status, 400);
+  }
+  assert.equal(storage.intents.length, count);
+  const foreign = await postDocument('/uploads', { ...uploadInput, patientId: 'p-002' });
+  const { document } = await foreign.json();
+  try {
+    assert.equal((await postDocument(`/${document.id}/download`, {}, 'patient-sub')).status, 404);
+    assert.equal((await postDocument(`/${document.id}/complete`, {}, 'patient-sub')).status, 404);
+  } finally { await Document.destroy({ where: { id: document.id } }); }
+});
+
+test('patient self-upload is allowed, but another user cannot confirm it', async () => {
+  const result = await postDocument('/uploads', uploadInput, 'patient-sub');
+  assert.equal(result.status, 201);
+  const { document } = await result.json();
+  try {
+    storage.upload(document.id);
+    assert.equal((await postDocument(`/${document.id}/complete`)).status, 403);
+    assert.equal((await postDocument(`/${document.id}/complete`, {}, 'patient-sub')).status, 200);
+  } finally { await Document.destroy({ where: { id: document.id } }); }
+});
+
+test('verification rejects mismatched headers, metadata, size, encryption and missing versions', async () => {
+  for (const change of [
+    { header: Buffer.from('<html>') }, { documentId: 'other-document' }, { sizeBytes: 101 },
+    { contentType: 'text/html' }, { encryption: undefined }, { versionId: 'null' },
+  ]) {
+    const { document } = await (await postDocument('/uploads', uploadInput)).json();
+    try {
+      storage.upload(document.id, change);
+      assert.equal((await postDocument(`/${document.id}/complete`)).status, 422);
+      assert.equal((await Document.findByPk(document.id))?.status, 'pending');
+      assert.equal((await postDocument(`/${document.id}/download`)).status, 409);
+    } finally { await Document.destroy({ where: { id: document.id } }); }
+  }
+});
+
+test('expired uploads cannot be confirmed and document lists honor chart filters', async () => {
+  const { document } = await (await postDocument('/uploads', uploadInput)).json();
+  try {
+    await Document.update({ uploadExpiresAt: new Date(0) }, { where: { id: document.id } });
+    storage.upload(document.id);
+    assert.equal((await postDocument(`/${document.id}/complete`)).status, 410);
+    const records = await (await request('/documents?patientId=p-001')).json();
+    assert.ok(records.length > 0);
+    assert.ok(records.every((record: { patientId: string }) => record.patientId === 'p-001'));
+  } finally { await Document.destroy({ where: { id: document.id } }); }
 });

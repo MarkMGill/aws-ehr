@@ -9,11 +9,14 @@
     "db:seed": "tsx src/database/seed.ts",
     "db:migrate:auth": "npm run db:migrate",
     "auth:link": "tsx src/features/users/link-cognito.ts",
-    "test": "tsx --test src/middleware/*.test.ts",
+    "test": "tsx --test src/middleware/*.test.ts src/features/documents/*.test.ts",
     "db:migrate": "tsx src/database/migrate.ts",
     "test:integration": "node ../../scripts/test-database.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1176.0",
+    "@aws-sdk/s3-presigned-post": "^3.1176.0",
+    "@aws-sdk/s3-request-presigner": "^3.1176.0",
     "aws-jwt-verify": "^5.2.1",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",

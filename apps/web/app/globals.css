@@ -36,7 +36,10 @@ a {
 }
 
 button,
-input {
+/* Use the same form styling for the document patient/category selectors and file
+   input. Visual controls improve usability; validation still happens in Express. */
+input,
+select {
   font: inherit;
 }
 
@@ -140,6 +143,11 @@ input {
   border-radius: 10px;
   background: #fff;
 }
+
+/* A disabled control communicates in-flight work; it is not an access control. */
+.button:disabled { opacity: 0.55; cursor: not-allowed; }
+/* Preserve readable columns on small screens by scrolling this table locally. */
+.document-table { overflow-x: auto; }
 
 .demo-box {
   margin-top: 1rem;

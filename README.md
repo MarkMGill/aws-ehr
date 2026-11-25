@@ -61,7 +61,7 @@ structure, database migration workflow, and integration tests.
 - Clinical notes
 - Prescriptions
 - Billing records
-- Document storage model
+- Private S3 document uploads and downloads — see [setup and teardown](docs/documents.md)
 - HIPAA-oriented security baseline configuration and design guidance
 
 ## AWS architecture learning goals
@@ -90,3 +90,20 @@ For a real healthcare deployment, you would also need to consider:
 - legal and compliance review with a compliance team or HIPAA counsel
 
 This app is intended to teach the core technical patterns that matter most while building an EHR on AWS.
+
+## Reading the document upload code
+
+Follow a file through these layers:
+
+1. `apps/web/components/documents-workspace.tsx` requests permission to upload, sends bytes directly to S3, and asks the API to confirm the upload.
+2. `apps/web/app/api/ehr/[...path]/route.ts` forwards permitted metadata requests using the server-held Cognito access token.
+3. `apps/server/src/features/documents/document.routes.ts` and `document.controller.ts` translate HTTP requests into service calls.
+4. `document.service.ts` checks chart access and coordinates PostgreSQL metadata with `document.storage.ts`, which signs and inspects S3 objects.
+5. `apps/server/src/database/migrations/003-document-uploads.ts` changes the database schema; the Sequelize model describes how code accesses those columns.
+6. `infra/documents/main.tf` creates the private storage infrastructure. `scripts/configure-documents.mjs` reads its outputs into local server configuration.
+
+The server's `package.json` adds the S3 client and presigning packages used by the
+storage adapter. JSON does not support comments, so dependency explanations live
+here. `package-lock.json` and `yarn.lock` record resolved dependency versions;
+package managers maintain them. Likewise, `infra/documents/.terraform.lock.hcl`
+records provider versions and checksums and is maintained by Terraform.
