@@ -115,6 +115,8 @@ jobs:
       # init downloads provider plugins; -backend=false avoids connecting to state.
       # The deployed documents module has a committed provider lockfile, so CI
       # refuses to silently change its selected provider version/checksums.
+      # That lockfile must include h1 checksums for linux_amd64 (this runner) and
+      # darwin_arm64 (local Macs); see docs/ci-cd.md when updating providers.
       - name: Initialize document module
         run: terraform -chdir=infra/documents init -backend=false -lockfile=readonly
 

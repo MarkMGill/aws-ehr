@@ -53,6 +53,19 @@ configuration; `next lint` would prompt for interactive setup.
 - **Provider installation fails:** the runner must reach the Terraform registry.
   Keep the document provider lockfile committed; do not copy local `.terraform`
   directories into Git.
+- **Cached provider checksum mismatch:** CI uses Linux AMD64, while local Apple
+  Silicon development uses macOS ARM64. With `-lockfile=readonly`, initialization
+  cannot record a missing platform-specific unpacked-package (`h1:`) checksum.
+  Generate the checksums from the provider's signed registry packages and commit
+  the updated lockfile before rerunning CI:
+
+  ```bash
+  terraform -chdir=infra/documents providers lock -platform=darwin_arm64 -platform=linux_amd64
+  ```
+
+  Repeat this after intentional provider updates. Keep checksum verification and
+  read-only initialization enabled; the lock command does not deploy resources or
+  change Terraform state.
 - **Checks do not appear:** confirm that the workflow was pushed and Actions are
   permitted. Fork PRs may need a maintainer to approve the first run.
 
@@ -81,4 +94,5 @@ References:
 - [PostgreSQL service containers](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers)
 - [Node setup and npm caching](https://github.com/actions/setup-node)
 - [Terraform provider mocking](https://developer.hashicorp.com/terraform/language/tests/mocking)
+- [Provider checksums across platforms](https://developer.hashicorp.com/terraform/cli/commands/providers/lock)
 - [GitHub OIDC with AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
