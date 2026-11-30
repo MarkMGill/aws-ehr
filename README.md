@@ -54,6 +54,9 @@ access rather than falling back to a demo user.
 See [the backend architecture guide](docs/backend.md) for the route/controller/service
 structure, database migration workflow, and integration tests.
 
+See [the GitHub Actions guide](docs/ci-cd.md) to enable automated application and
+Terraform checks on pushes and pull requests, then add AWS delivery separately.
+
 ## EHR features included
 
 - Role-based authentication for clinicians, patients, and administrators

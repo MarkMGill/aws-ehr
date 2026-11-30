@@ -1,0 +1,132 @@
+name: CI
+
+# GitHub discovers workflows in this directory after you push them to the repo.
+# Check every branch so a new feature can be verified before opening a PR.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# CI reads the repository; it cannot push code or obtain AWS credentials.
+permissions:
+  contents: read
+
+# Cancel an older run when the same branch/PR receives a newer commit.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  application:
+    name: Application checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # This database lives on the disposable runner, not your laptop or AWS.
+    # The integration script creates fresh and legacy-schema test databases,
+    # checks migrations/authorization, then drops those temporary databases.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ehr
+          POSTGRES_PASSWORD: ci-test-only
+          POSTGRES_DB: ehr_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ehr -d ehr_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    # Synthetic settings are intentionally public. Do not add your real Cognito
+    # client secret, AWS keys, local .env files, or patient data to this workflow.
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      AWS_EC2_METADATA_DISABLED: 'true'
+      AWS_REGION: us-east-2
+      DATABASE_URL: postgresql://ehr:ci-test-only@localhost:5432/ehr_ci
+      DATABASE_SSL: 'false'
+      SESSION_SECRET: ci-only-session-secret-with-at-least-32-characters
+      COGNITO_CLIENT_SECRET: ci-test-only
+      COGNITO_DOMAIN: https://ci-test.auth.us-east-2.amazoncognito.com
+      APP_URL: https://ehr-ci.example.invalid
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # npm ci installs the exact lockfile tree and fails if the manifest differs.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test backend validation and authorization
+        run: npm run test --workspace apps/server
+
+      - name: Test frontend proxy and session encryption
+        run: node_modules/.bin/tsx --test apps/web/lib/*.test.ts
+
+      - name: Test PostgreSQL migrations and API behavior
+        run: npm run test:integration --workspace apps/server
+
+      - name: Build Express and Next.js
+        run: npm run build
+
+      # Starts the production builds on temporary ports, checks auth boundaries,
+      # then stops them. This does not perform a real Cognito login or S3 upload.
+      - name: Check authentication over HTTP
+        run: node scripts/smoke-auth.mjs
+
+  terraform:
+    name: Terraform checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+      AWS_EC2_METADATA_DISABLED: 'true'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.17.2'
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra
+
+      # init downloads provider plugins; -backend=false avoids connecting to state.
+      # The deployed documents module has a committed provider lockfile, so CI
+      # refuses to silently change its selected provider version/checksums.
+      - name: Initialize document module
+        run: terraform -chdir=infra/documents init -backend=false -lockfile=readonly
+
+      - name: Validate document module
+        run: terraform -chdir=infra/documents validate
+
+      # Even command=apply inside these tests uses a MOCK provider, not AWS.
+      - name: Test private bucket configuration
+        run: terraform -chdir=infra/documents test
+
+      - name: Initialize hosting module
+        run: terraform -chdir=infra/terraform init -backend=false
+
+      - name: Validate hosting module
+        run: terraform -chdir=infra/terraform validate
